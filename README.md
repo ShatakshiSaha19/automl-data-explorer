@@ -21,3 +21,4 @@ An automated data science dashboard that performs:
 - Prediction interface
 
 ## 🚀 Live Demo
+https://automl-data-explorer-n4cyw2hmtjcgkzho6xalgs.streamlit.app/
