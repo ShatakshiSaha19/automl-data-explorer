@@ -429,9 +429,21 @@ with t_pred:
         for i, f in enumerate(out["features"]):
             with grid[i % 3]:
                 s = Xtr[f]
-                if pd.api.types.is_numeric_dtype(s):
-                    med = float(s.median()) if s.notna().any() else 0.0
-                    inputs[f] = st.number_input(f, value=med, format="%.4g")
+                vals = s.dropna()
+                is_whole = pd.api.types.is_numeric_dtype(s) and len(vals) > 0 and bool(np.all(vals % 1 == 0))
+                if is_whole and vals.nunique() <= 10:
+                    # Small set of codes (e.g. class 1/2/3, 0/1 flags): a dropdown, not a free number
+                    opts = sorted(int(v) for v in vals.unique())
+                    mode = int(vals.mode().iloc[0])
+                    inputs[f] = st.selectbox(f, opts, index=opts.index(mode))
+                elif is_whole:
+                    inputs[f] = st.number_input(f, value=int(vals.median()), step=1,
+                                                min_value=int(vals.min()), max_value=int(vals.max()),
+                                                help=f"Range in data: {int(vals.min())} to {int(vals.max())}")
+                elif pd.api.types.is_numeric_dtype(s):
+                    med = float(vals.median()) if len(vals) else 0.0
+                    inputs[f] = st.number_input(f, value=round(med, 2), format="%.2f",
+                                                help=f"Range in data: {vals.min():.2f} to {vals.max():.2f}")
                 else:
                     opts = s.dropna().astype(str).value_counts().index.tolist()[:200]
                     inputs[f] = st.selectbox(f, opts if opts else [""])
@@ -440,13 +452,19 @@ with t_pred:
         row = pd.DataFrame([inputs])
         pred = pipe.predict(row)[0]
         if task == "classification":
-            st.success(f"### Prediction: **{pred}**")
+            conf = ""
             if hasattr(pipe, "predict_proba"):
-                proba = pd.DataFrame({"Class": pipe.classes_, "Probability": pipe.predict_proba(row)[0]})
-                fig = px.bar(proba.sort_values("Probability"), x="Probability", y="Class", orientation="h",
-                             text=proba.sort_values("Probability")["Probability"].map("{:.1%}".format),
-                             color_discrete_sequence=[ACCENT])
+                proba = pd.DataFrame({"Class": [str(c) for c in pipe.classes_], "Probability": pipe.predict_proba(row)[0]})
+                conf = f" · {proba['Probability'].max():.0%} confident"
+            st.success(f"### {target} = **{pred}**{conf}")
+            if conf:
+                proba = proba.sort_values("Probability")
+                fig = px.bar(proba, x="Probability", y="Class", orientation="h",
+                             text=proba["Probability"].map("{:.1%}".format), title=f"Probability of each {target} class",
+                             color=proba["Class"].eq(str(pred)).map({True: "Predicted", False: "Other"}),
+                             color_discrete_map={"Predicted": GOOD, "Other": ACCENT})
                 fig.update_xaxes(range=[0, 1], tickformat=".0%")
-                show(fig, 120 + 40 * len(proba))
+                fig.update_layout(showlegend=False, yaxis_title=target, yaxis_type="category")
+                show(fig, 140 + 40 * len(proba))
         else:
             st.success(f"### Predicted {target}: **{pred:,.3f}**")
