@@ -26,7 +26,10 @@ def test_detect_task():
 
 
 def test_suggest_drop_columns_flags_ids():
-    assert "id" in core.suggest_drop_columns(_mixed_df().drop(columns="label"))
+    X = _mixed_df().drop(columns="label")
+    X["code"] = [f"C{i}" for i in range(len(X))]  # text IDs
+    drops = core.suggest_drop_columns(X)
+    assert "id" in drops and "code" in drops and "city" not in drops
 
 
 def test_classification_with_missing_values():

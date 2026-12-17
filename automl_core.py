@@ -40,7 +40,7 @@ RANDOM_STATE = 42
 
 def detect_task(y: pd.Series) -> str:
     """Return 'classification' or 'regression' based on the target column."""
-    if y.dtype == "object" or str(y.dtype) in ("category", "bool"):
+    if not pd.api.types.is_numeric_dtype(y) or pd.api.types.is_bool_dtype(y):
         return "classification"
     if pd.api.types.is_float_dtype(y) and not np.allclose(y.dropna() % 1, 0):
         return "regression"
@@ -53,7 +53,7 @@ def suggest_drop_columns(X: pd.DataFrame) -> list[str]:
     n = len(X)
     for c in X.columns:
         nunique = X[c].nunique()
-        if n > 20 and nunique >= 0.95 * n and (X[c].dtype == "object" or pd.api.types.is_integer_dtype(X[c])):
+        if n > 20 and nunique >= 0.95 * n and (not pd.api.types.is_numeric_dtype(X[c]) or pd.api.types.is_integer_dtype(X[c])):
             drops.append(c)
         elif X[c].nunique() <= 1:
             drops.append(c)
