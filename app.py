@@ -44,6 +44,8 @@ html, body, [class*="css"] { font-family: 'Inter', sans-serif; }
 .stTabs [data-baseweb="tab-list"] { gap: .3rem; overflow-x: auto; flex-wrap: nowrap; }
 .stTabs [data-baseweb="tab"] { white-space: nowrap; }
 div[data-testid="stDataFrame"] { border-radius: 10px; }
+/* hide Streamlit Cloud 'Fork' / GitHub toolbar buttons */
+[data-testid="stToolbarActions"], .stAppDeployButton, [data-testid="stAppDeployButton"] { display: none !important; }
 .stButton > button, .stDownloadButton > button, .stFormSubmitButton > button { border-radius: 10px; font-weight: 600; width: 100%; }
 
 @media (max-width: 640px) {
