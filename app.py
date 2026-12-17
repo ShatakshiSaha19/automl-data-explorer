@@ -1,458 +1,450 @@
-import matplotlib
-matplotlib.use('Agg')
-
-import streamlit as st
-import pandas as pd
 import numpy as np
-import seaborn as sns
-import matplotlib.pyplot as plt
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import streamlit as st
+from sklearn import datasets
 
-from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import StandardScaler
-from sklearn.metrics import accuracy_score, classification_report
+import automl_core as core
 
-from sklearn.linear_model import LogisticRegression
-from sklearn.tree import DecisionTreeClassifier
-from sklearn.ensemble import RandomForestClassifier
+st.set_page_config(page_title="AutoML Data Explorer", page_icon="🚀", layout="wide")
 
-st.set_page_config(page_title="AutoML Explorer", layout="wide", page_icon="🚀")
+ACCENT = "#7c83ff"
+GOOD = "#2ecc71"
 
-# ── Custom CSS ──────────────────────────────────────────────────────────────
-st.markdown("""
+# ── Styles (responsive) ──────────────────────────────────────────────────────
+st.markdown(
+    """
 <style>
-    @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:wght@300;400;500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+html, body, [class*="css"] { font-family: 'Inter', sans-serif; }
+.block-container { padding-top: 2rem; padding-bottom: 3rem; max-width: 1200px; }
 
-    html, body, [class*="css"] { font-family: 'DM Sans', sans-serif; }
-    h1, h2, h3 { font-family: 'Space Mono', monospace; }
+.hero { padding: 1.6rem 1.8rem; border-radius: 16px;
+        background: radial-gradient(circle at top left, #2a2f5a 0%, #151827 60%);
+        border: 1px solid #2d3147; margin-bottom: 1.2rem; }
+.hero h1 { font-size: 2.1rem; margin: 0 0 .3rem; color: #fff; }
+.hero p  { color: #a4a9c4; margin: 0; font-size: 1rem; }
+.pill { display:inline-block; padding: .2rem .65rem; margin: .7rem .35rem 0 0; border-radius: 999px;
+        background: #7c83ff22; border: 1px solid #7c83ff55; color: #c3c6ff; font-size: .78rem; }
 
-    .stApp { background: #0d0f14; color: #e8eaf0; }
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .8rem; margin: .4rem 0 1rem; }
+.kpi { background: #171a26; border: 1px solid #2d3147; border-radius: 12px; padding: .9rem 1.1rem; }
+.kpi span { color: #8b8fa8; font-size: .72rem; text-transform: uppercase; letter-spacing: .08em; }
+.kpi b { display:block; color: #fff; font-size: 1.45rem; margin-top: .2rem; }
 
-    .metric-card {
-        background: linear-gradient(135deg, #1a1d26 0%, #1f2233 100%);
-        border: 1px solid #2d3147;
-        border-radius: 12px;
-        padding: 1.2rem 1.5rem;
-        margin: 0.4rem 0;
-    }
-    .metric-card h4 { color: #8b8fa8; font-size: 0.78rem; letter-spacing: 0.1em; margin: 0; text-transform: uppercase; }
-    .metric-card p  { color: #e8eaf0; font-size: 1.5rem; font-weight: 600; margin: 0.3rem 0 0; }
+.feature-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .8rem; margin: 1rem 0; }
+.feature { background: #171a26; border: 1px solid #2d3147; border-radius: 12px; padding: 1rem 1.1rem; }
+.feature h4 { margin: 0 0 .3rem; color: #fff; font-size: 1rem; }
+.feature p  { margin: 0; color: #8b8fa8; font-size: .88rem; }
 
-    .best-model-banner {
-        background: linear-gradient(135deg, #1e3a2f 0%, #1a3326 100%);
-        border: 1px solid #2ecc71;
-        border-radius: 12px;
-        padding: 1rem 1.5rem;
-        color: #2ecc71;
-        font-family: 'Space Mono', monospace;
-        font-size: 1.05rem;
-        text-align: center;
-    }
+.best { background: linear-gradient(135deg, #16352a, #122a21); border: 1px solid #2ecc71;
+        border-radius: 12px; padding: .9rem 1.2rem; color: #2ecc71; font-weight: 600; margin: .6rem 0 1rem; }
 
-    .section-header {
-        color: #7c83ff;
-        font-family: 'Space Mono', monospace;
-        font-size: 0.85rem;
-        letter-spacing: 0.15em;
-        text-transform: uppercase;
-        border-bottom: 1px solid #2d3147;
-        padding-bottom: 0.5rem;
-        margin: 1.5rem 0 0.8rem;
-    }
+.stTabs [data-baseweb="tab-list"] { gap: .3rem; overflow-x: auto; flex-wrap: nowrap; }
+.stTabs [data-baseweb="tab"] { white-space: nowrap; }
+div[data-testid="stDataFrame"] { border-radius: 10px; }
+.stButton > button, .stDownloadButton > button, .stFormSubmitButton > button { border-radius: 10px; font-weight: 600; width: 100%; }
 
-    div[data-testid="stDataFrame"] { border: 1px solid #2d3147; border-radius: 8px; overflow: hidden; }
-    .stSelectbox label, .stNumberInput label { color: #8b8fa8 !important; font-size: 0.82rem !important; }
-    .stButton > button {
-        background: linear-gradient(135deg, #7c83ff, #5b63ff);
-        color: white; border: none; border-radius: 8px;
-        padding: 0.6rem 2rem; font-family: 'Space Mono', monospace;
-        font-size: 0.9rem; cursor: pointer; width: 100%;
-    }
-    .stButton > button:hover { background: linear-gradient(135deg, #9198ff, #7c83ff); }
-    .stDownloadButton > button {
-        background: #1a1d26; border: 1px solid #2d3147; color: #e8eaf0;
-        border-radius: 8px; width: 100%;
-    }
-    .stSuccess { background: #1e3a2f !important; border: 1px solid #2ecc71 !important; color: #2ecc71 !important; }
-    .stWarning { background: #2e2714 !important; border: 1px solid #f39c12 !important; }
+@media (max-width: 640px) {
+  .block-container { padding: 1rem .8rem 2rem; }
+  .hero { padding: 1.1rem 1.1rem; }
+  .hero h1 { font-size: 1.45rem; }
+  .hero p { font-size: .9rem; }
+  .kpi b { font-size: 1.15rem; }
+  .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+}
 </style>
-""", unsafe_allow_html=True)
-
-# ── Header ───────────────────────────────────────────────────────────────────
-st.markdown("# 🚀 AutoML Explorer Pro")
-st.markdown("<p style='color:#8b8fa8;margin-top:-0.5rem'>Upload any CSV → clean → train → predict</p>", unsafe_allow_html=True)
-
-# ── Sidebar ───────────────────────────────────────────────────────────────────
-with st.sidebar:
-    st.markdown("""
-    <div style="
-        background: linear-gradient(135deg, #7c83ff22, #5b63ff11);
-        border: 1px solid #7c83ff55;
-        border-radius: 10px;
-        padding: 0.8rem 1rem;
-        text-align: center;
-        margin-bottom: 0.5rem;
-    ">
-        <div style="font-size: 1.4rem;">⬆️</div>
-        <div style="
-            font-family: 'Space Mono', monospace;
-            color: #7c83ff;
-            font-size: 0.78rem;
-            letter-spacing: 0.08em;
-            margin-top: 0.3rem;
-        ">UPLOAD YOUR CSV HERE</div>
-        <div style="color: #555; font-size: 0.72rem; margin-top: 0.2rem;">
-            to start training models
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
-    st.markdown("## ⚙️ Configuration")
-    file = st.file_uploader("Upload CSV", type=["csv"])
-    st.markdown("---")
-    st.markdown("### Preprocessing")
-    test_size   = st.slider("Test Split %", 10, 40, 20) / 100
-    apply_scale = st.checkbox("Feature Scaling", value=True)
-    st.markdown("---")
-    st.markdown("<small style='color:#555'>AutoML Explorer v2.0</small>", unsafe_allow_html=True)
-
-# ── Main ──────────────────────────────────────────────────────────────────────
-if file is None:
-    st.markdown("""
-    <div style="
-        position: fixed;
-        top: 14px;
-        left: 48px;
-        display: flex;
-        align-items: center;
-        gap: 0.6rem;
-        background: linear-gradient(135deg, #7c83ff, #5b63ff);
-        color: white;
-        padding: 0.45rem 1rem;
-        border-radius: 8px;
-        font-family: 'Space Mono', monospace;
-        font-size: 0.78rem;
-        letter-spacing: 0.05em;
-        z-index: 999;
-        box-shadow: 0 0 16px rgba(124,131,255,0.5);
-        animation: pulse 2s ease-in-out infinite;
-    ">
-        ☰ &nbsp;Upload CSV here
-    </div>
-    <style>
-        @keyframes pulse {
-            0%, 100% { box-shadow: 0 0 8px rgba(124,131,255,0.4); }
-            50%       { box-shadow: 0 0 20px rgba(124,131,255,0.8); }
-        }
-    </style>
-    """, unsafe_allow_html=True)
-    st.stop()
-
-# ─── Load ────────────────────────────────────────────────────────────────────
-df_raw = pd.read_csv(file)
-
-# ─── 1. Dataset Overview ─────────────────────────────────────────────────────
-st.markdown('<p class="section-header">📂 Dataset Overview</p>', unsafe_allow_html=True)
-
-m1, m2, m3, m4 = st.columns(4)
-for col_w, label, value in [
-    (m1, "Rows",     df_raw.shape[0]),
-    (m2, "Columns",  df_raw.shape[1]),
-    (m3, "Missing",  df_raw.isnull().sum().sum()),
-    (m4, "Num Cols", df_raw.select_dtypes(include=np.number).shape[1]),
-]:
-    col_w.markdown(f'<div class="metric-card"><h4>{label}</h4><p>{value}</p></div>', unsafe_allow_html=True)
-
-tab_data, tab_types, tab_missing = st.tabs(["📄 Preview", "🔢 Data Types", "🕳️ Missing Values"])
-
-with tab_data:
-    st.dataframe(df_raw.head(10), use_container_width=True)
-
-with tab_types:
-    dtype_df = pd.DataFrame({
-        "Column": df_raw.dtypes.index,
-        "Type":   df_raw.dtypes.astype(str).values,
-        "Unique": [df_raw[c].nunique() for c in df_raw.columns],
-        "Sample": [str(df_raw[c].iloc[0]) if len(df_raw) > 0 else "" for c in df_raw.columns],
-    })
-    st.dataframe(dtype_df, use_container_width=True)
-
-with tab_missing:
-    miss = df_raw.isnull().sum()
-    miss_pct = (miss / len(df_raw) * 100).round(2)
-    miss_df = pd.DataFrame({"Missing Count": miss, "Missing %": miss_pct})
-    miss_df = miss_df[miss_df["Missing Count"] > 0]
-    if miss_df.empty:
-        st.success("✅ No missing values found!")
-    else:
-        st.dataframe(miss_df, use_container_width=True)
-
-# ─── 2. Clean ────────────────────────────────────────────────────────────────
-df = df_raw.dropna().reset_index(drop=True)
-st.success(f"✅ Data cleaned — {len(df_raw) - len(df)} rows dropped, {len(df)} rows remaining.")
-
-# ─── 3. Target Selection ─────────────────────────────────────────────────────
-st.markdown('<p class="section-header">🎯 Target & Features</p>', unsafe_allow_html=True)
-
-target = st.selectbox("Select Target Column", df.columns)
-y = df[target]
-
-if y.dtype not in ["object", "category"] and y.nunique() > 20:
-    st.warning("⚠️ Target looks continuous (regression). AutoML works best with classification targets (categorical or low-cardinality).")
-    st.stop()
-
-X_raw  = df.drop(columns=[target])
-X_enc  = pd.get_dummies(X_raw)
-feature_names = X_enc.columns.tolist()
-
-# ✅ Split FIRST before any scaling to prevent data leakage
-X_arr = X_enc.values
-
-min_class_count = y.value_counts().min()
-use_stratify = y.nunique() < 20 and min_class_count >= 2
-
-X_train, X_test, y_train, y_test = train_test_split(
-    X_arr, y, test_size=test_size, random_state=42,
-    stratify=y if use_stratify else None
+""",
+    unsafe_allow_html=True,
 )
 
-# ✅ Fit scaler ONLY on train, then transform both
-if apply_scale:
-    scaler = StandardScaler()
-    X_train = scaler.fit_transform(X_train)
-    X_test  = scaler.transform(X_test)
-else:
-    scaler = None
 
-st.write(f"**Train:** {len(X_train)} rows &nbsp;|&nbsp; **Test:** {len(X_test)} rows &nbsp;|&nbsp; **Features:** {len(feature_names)}")
+def kpis(items):
+    cells = "".join(f'<div class="kpi"><span>{k}</span><b>{v}</b></div>' for k, v in items)
+    st.markdown(f'<div class="kpi-grid">{cells}</div>', unsafe_allow_html=True)
 
-# ─── 4. EDA Dashboard ────────────────────────────────────────────────────────
-st.markdown('<p class="section-header">📊 EDA Dashboard</p>', unsafe_allow_html=True)
 
-eda1, eda2, eda3 = st.tabs(["🌡️ Correlation Heatmap", "📉 Distributions", "🎯 Feature vs Target"])
+def style_fig(fig, height=380):
+    fig.update_layout(
+        template="plotly_dark",
+        height=height,
+        margin=dict(l=10, r=10, t=40, b=10),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(family="Inter, sans-serif"),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
+    )
+    return fig
 
-numeric_cols = X_raw.select_dtypes(include=np.number).columns.tolist()
 
-with eda1:
-    if len(numeric_cols) < 2:
-        st.info("Need at least 2 numeric columns for a correlation heatmap.")
-    else:
-        cols_for_corr = numeric_cols[:15]  # cap at 15 for readability
-        fig, ax = plt.subplots(figsize=(10, 7))
-        fig.patch.set_facecolor('#1a1d26')
-        ax.set_facecolor('#1a1d26')
-        corr = X_raw[cols_for_corr].corr()
-        mask = np.triu(np.ones_like(corr, dtype=bool))
-        sns.heatmap(corr, mask=mask, cmap="coolwarm", annot=len(cols_for_corr) <= 10,
-                    fmt=".2f", ax=ax, linewidths=0.5,
-                    annot_kws={"size": 8, "color": "white"},
-                    cbar_kws={"shrink": 0.8})
-        ax.tick_params(colors='#8b8fa8', labelsize=9)
-        plt.xticks(rotation=45, ha='right')
-        plt.tight_layout()
-        st.pyplot(fig)
-        plt.close()
+def show(fig, height=380):
+    st.plotly_chart(style_fig(fig, height), width="stretch", config={"displaylogo": False})
 
-with eda2:
-    if not numeric_cols:
-        st.info("No numeric columns to plot.")
-    else:
-        col_to_plot = st.selectbox("Select column", numeric_cols, key="dist_col")
-        fig, axes = plt.subplots(1, 2, figsize=(11, 4))
-        fig.patch.set_facecolor('#1a1d26')
-        for ax in axes:
-            ax.set_facecolor('#1a1d26')
-            ax.tick_params(colors='#8b8fa8')
-            for spine in ax.spines.values():
-                spine.set_edgecolor('#2d3147')
 
-        axes[0].hist(X_raw[col_to_plot].dropna(), bins=30, color='#7c83ff', edgecolor='#1a1d26', alpha=0.85)
-        axes[0].set_title(f"Distribution of {col_to_plot}", color='#e8eaf0', fontsize=10)
-        axes[0].set_ylabel("Count", color='#8b8fa8')
+# ── Sample datasets (so the live demo works without a file) ─────────────────
+def _titanic_like():
+    rng = np.random.default_rng(7)
+    n = 800
+    pclass = rng.choice([1, 2, 3], n, p=[0.25, 0.25, 0.5])
+    sex = rng.choice(["male", "female"], n, p=[0.6, 0.4])
+    age = np.clip(rng.normal(30, 14, n), 1, 80).round()
+    fare = np.round(np.where(pclass == 1, 80, np.where(pclass == 2, 25, 10)) * rng.lognormal(0, 0.4, n), 2)
+    embarked = rng.choice(["S", "C", "Q"], n, p=[0.7, 0.2, 0.1])
+    logit = 1.2 * (sex == "female") * 2 - 0.9 * (pclass - 2) - 0.02 * (age - 30) - 0.6
+    survived = (rng.random(n) < 1 / (1 + np.exp(-logit))).astype(int)
+    df = pd.DataFrame(
+        {"PassengerId": np.arange(1, n + 1), "Pclass": pclass, "Sex": sex, "Age": age,
+         "Fare": fare, "Embarked": embarked, "Survived": survived}
+    )
+    df.loc[rng.random(n) < 0.15, "Age"] = np.nan  # realistic missing values
+    df.loc[rng.random(n) < 0.02, "Embarked"] = np.nan
+    return df
 
-        sns.boxplot(y=X_raw[col_to_plot].dropna(), ax=axes[1],
-                    color='#5b63ff', linewidth=1.5,
-                    flierprops=dict(marker='o', markerfacecolor='#7c83ff', markersize=4))
-        axes[1].set_title(f"Boxplot of {col_to_plot}", color='#e8eaf0', fontsize=10)
-        axes[1].set_ylabel("")
 
-        plt.tight_layout()
-        st.pyplot(fig)
-        plt.close()
+def _sk(loader, target_name, label_map=None):
+    d = loader(as_frame=True)
+    df = d.frame.copy()
+    if "target" in df.columns:
+        df = df.rename(columns={"target": target_name})
+    if label_map is not None:
+        df[target_name] = df[target_name].map(dict(enumerate(label_map)))
+    return df
 
-with eda3:
-    if not numeric_cols:
-        st.info("No numeric columns for feature vs target plot.")
-    else:
-        feat_col = st.selectbox("Select feature", numeric_cols, key="fvt_col")
-        fig, ax = plt.subplots(figsize=(9, 4))
-        fig.patch.set_facecolor('#1a1d26')
-        ax.set_facecolor('#1a1d26')
-        ax.tick_params(colors='#8b8fa8')
-        for spine in ax.spines.values():
-            spine.set_edgecolor('#2d3147')
 
-        palette = sns.color_palette("husl", y.nunique())
-        for i, cls in enumerate(sorted(y.unique())):
-            mask = y == cls
-            ax.scatter(X_raw.loc[mask.values, feat_col], [i] * mask.sum(),
-                       label=str(cls), color=palette[i], alpha=0.5, s=18)
-        ax.set_xlabel(feat_col, color='#8b8fa8')
-        ax.set_yticks(range(y.nunique()))
-        ax.set_yticklabels([str(c) for c in sorted(y.unique())], color='#8b8fa8')
-        ax.set_title(f"{feat_col}  vs  {target}", color='#e8eaf0')
-        ax.legend(fontsize=8, labelcolor='#e8eaf0', facecolor='#1a1d26', edgecolor='#2d3147')
-        plt.tight_layout()
-        st.pyplot(fig)
-        plt.close()
-
-# ─── 5. Model Training ───────────────────────────────────────────────────────
-st.markdown('<p class="section-header">🤖 Model Training & Comparison</p>', unsafe_allow_html=True)
-
-models = {
-    "Logistic Regression": LogisticRegression(max_iter=1000, random_state=42),
-    "Decision Tree":       DecisionTreeClassifier(random_state=42),
-    "Random Forest":       RandomForestClassifier(n_estimators=100, random_state=42),
+SAMPLES = {
+    "🚢 Passenger survival (synthetic, mixed types + missing values)": (lambda: _titanic_like(), "Survived"),
+    "🌸 Iris species (multi-class)": (lambda: _sk(datasets.load_iris, "species", ["setosa", "versicolor", "virginica"]), "species"),
+    "🩺 Breast cancer (binary)": (lambda: _sk(datasets.load_breast_cancer, "diagnosis", ["malignant", "benign"]), "diagnosis"),
+    "📈 Diabetes progression (regression)": (lambda: _sk(datasets.load_diabetes, "progression"), "progression"),
 }
 
-results     = {}
-trained     = {}
-report_data = {}
 
-prog = st.progress(0, text="Training models…")
-for i, (name, model) in enumerate(models.items()):
-    prog.progress((i + 1) / len(models), text=f"Training {name}…")
+@st.cache_data(show_spinner=False)
+def load_sample(name):
+    return SAMPLES[name][0]()
+
+
+@st.cache_data(show_spinner=False)
+def load_csv(raw: bytes):
+    import io
+    return pd.read_csv(io.BytesIO(raw))
+
+
+@st.cache_resource(show_spinner=False)
+def run_training(df, target, task, drop_cols, model_names, test_size, cv_folds, scale):
+    return core.train_and_evaluate(df, target, task, list(drop_cols), list(model_names), test_size, cv_folds, scale)
+
+
+@st.cache_data(show_spinner=False)
+def cached_importance(_pipe, key, X_test, y_test, task):
+    return core.feature_importance(_pipe, X_test, y_test, task)
+
+
+# ── Hero ─────────────────────────────────────────────────────────────────────
+st.markdown(
+    """
+<div class="hero">
+  <h1>🚀 AutoML Data Explorer</h1>
+  <p>Upload a CSV, explore it, and train and compare machine learning models. Then download the best one. No code needed.</p>
+  <span class="pill">Classification</span><span class="pill">Regression</span>
+  <span class="pill">Cross-validation</span><span class="pill">Explainability</span><span class="pill">Live predictions</span>
+</div>
+""",
+    unsafe_allow_html=True,
+)
+
+# ── Data source (in main area so it is visible on mobile too) ──────────────
+src_col1, src_col2 = st.columns([1, 1])
+with src_col1:
+    upload = st.file_uploader("Upload your CSV", type=["csv"], help="Max 200 MB. The first row must be a header.")
+with src_col2:
+    sample_name = st.selectbox("…or try a sample dataset", ["—"] + list(SAMPLES), index=0)
+
+df_raw, default_target, source = None, None, None
+if upload is not None:
     try:
-        model.fit(X_train, y_train)
-        preds          = model.predict(X_test)
-        acc            = accuracy_score(y_test, preds)
-        results[name]  = round(acc * 100, 2)
-        trained[name]  = model
-        report_data[name] = classification_report(y_test, preds, output_dict=True, zero_division=0)
+        df_raw = load_csv(upload.getvalue())
+        source = upload.name
     except Exception as e:
-        st.warning(f"{name} failed: {e}")
+        st.error(f"Could not read this CSV: {e}")
+        st.stop()
+elif sample_name != "—":
+    df_raw = load_sample(sample_name)
+    default_target = SAMPLES[sample_name][1]
+    source = sample_name
 
-prog.empty()
-
-if not results:
-    st.error("All models failed. Check your target column.")
+if df_raw is None:
+    st.markdown(
+        """
+<div class="feature-grid">
+  <div class="feature"><h4>🧹 Smart preprocessing</h4><p>Fills in missing values, one-hot encodes categories, scales features and drops ID columns. It runs inside a scikit-learn Pipeline, so no test data leaks into training.</p></div>
+  <div class="feature"><h4>📊 Interactive EDA</h4><p>A column profile, missing-value map, correlation heatmap, distributions and feature-vs-target charts.</p></div>
+  <div class="feature"><h4>🤖 Model comparison</h4><p>Trains 5 algorithms and ranks them with k-fold cross-validation, using F1 or ROC-AUC for classification and R², MAE or RMSE for regression.</p></div>
+  <div class="feature"><h4>🔍 Explainability</h4><p>Permutation feature importance, a confusion matrix, and predicted-vs-actual and residual plots.</p></div>
+  <div class="feature"><h4>🎯 Predict & export</h4><p>A form for making predictions on new rows, with class probabilities. You can download the trained pipeline as a .joblib file.</p></div>
+</div>
+""",
+        unsafe_allow_html=True,
+    )
+    st.info("👆 Upload a CSV or pick a sample dataset to begin.")
     st.stop()
 
-# Results table
-results_df = pd.DataFrame(results.items(), columns=["Model", "Accuracy (%)"])
-results_df = results_df.sort_values("Accuracy (%)", ascending=False).reset_index(drop=True)
-st.dataframe(results_df, use_container_width=True)
+if df_raw.empty or df_raw.shape[1] < 2:
+    st.error("The dataset needs at least 2 columns and 1 row.")
+    st.stop()
 
-# Accuracy bar chart
-fig, ax = plt.subplots(figsize=(8, 3.5))
-fig.patch.set_facecolor('#1a1d26')
-ax.set_facecolor('#1a1d26')
-colors = ['#2ecc71' if v == max(results.values()) else '#7c83ff' for v in results.values()]
-bars = ax.barh(list(results.keys()), list(results.values()), color=colors, height=0.5)
-ax.set_xlim(0, 100)
-ax.set_xlabel("Accuracy (%)", color='#8b8fa8')
-ax.tick_params(colors='#8b8fa8')
-for spine in ax.spines.values():
-    spine.set_edgecolor('#2d3147')
-for bar, val in zip(bars, results.values()):
-    ax.text(val + 0.5, bar.get_y() + bar.get_height() / 2,
-            f"{val:.1f}%", va='center', color='#e8eaf0', fontsize=9)
-plt.tight_layout()
-st.pyplot(fig)
-plt.close()
+# ── Sidebar: configuration ──────────────────────────────────────────────────
+with st.sidebar:
+    st.markdown("## ⚙️ Setup")
+    cols = df_raw.columns.tolist()
+    t_idx = cols.index(default_target) if default_target in cols else len(cols) - 1
+    target = st.selectbox("🎯 Target column", cols, index=t_idx)
+    detected = core.detect_task(df_raw[target].dropna())
+    task = st.radio("Problem type", ["classification", "regression"],
+                    index=0 if detected == "classification" else 1, horizontal=True,
+                    help=f"Auto-detected: {detected}")
+    if task == "regression" and not pd.api.types.is_numeric_dtype(df_raw[target]):
+        st.error("Regression needs a numeric target.")
+        st.stop()
 
-# Best model
-best_model_name = max(results, key=results.get)
-best_model      = trained[best_model_name]
-st.markdown(f'<div class="best-model-banner">🏆 Best Model: {best_model_name} &nbsp;|&nbsp; Accuracy: {results[best_model_name]}%</div>', unsafe_allow_html=True)
+    features_all = [c for c in cols if c != target]
+    suggested = core.suggest_drop_columns(df_raw[features_all])
+    drop_cols = st.multiselect("Exclude columns", features_all, default=suggested,
+                               help="ID-like and constant columns are excluded automatically.")
+    if len(drop_cols) == len(features_all):
+        st.error("Keep at least one feature.")
+        st.stop()
 
-# ─── 6. Model Insights ───────────────────────────────────────────────────────
-st.markdown('<p class="section-header">📈 Model Insights</p>', unsafe_allow_html=True)
+    st.markdown("### Training")
+    all_models = list(core.get_models(task))
+    model_names = st.multiselect("Models", all_models, default=all_models)
+    test_size = st.slider("Test split %", 10, 40, 20, step=5) / 100
+    cv_folds = st.slider("Cross-validation folds", 3, 10, 5)
+    scale = st.toggle("Standardize numeric features", value=True)
+    st.caption(f"Data: **{source}**")
 
-ins1, ins2 = st.tabs(["🔥 Feature Importance", "📋 Classification Report"])
+# ── Tabs ─────────────────────────────────────────────────────────────────────
+t_data, t_eda, t_train, t_insight, t_pred = st.tabs(
+    ["📂 Data", "📊 Explore", "🤖 Train & Compare", "🔍 Insights", "🎯 Predict"]
+)
 
-with ins1:
-    fi_model_name = st.selectbox("Model", [k for k in trained if hasattr(trained[k], "feature_importances_")], key="fi_sel")
+n_missing = int(df_raw.isna().sum().sum())
+with t_data:
+    kpis([
+        ("Rows", f"{len(df_raw):,}"),
+        ("Columns", df_raw.shape[1]),
+        ("Missing cells", f"{n_missing:,}"),
+        ("Numeric cols", df_raw.select_dtypes(include=np.number).shape[1]),
+        ("Duplicates", int(df_raw.duplicated().sum())),
+    ])
+    st.dataframe(df_raw.head(50), width="stretch", height=320)
+    st.markdown("#### Column profile")
+    profile = pd.DataFrame({
+        "Type": df_raw.dtypes.astype(str),
+        "Missing %": (df_raw.isna().mean() * 100).round(1),
+        "Unique": df_raw.nunique(),
+        "Example": [str(df_raw[c].dropna().iloc[0]) if df_raw[c].notna().any() else "" for c in df_raw.columns],
+        "Role": ["🎯 target" if c == target else ("⛔ excluded" if c in drop_cols else "feature") for c in df_raw.columns],
+    })
+    st.dataframe(profile, width="stretch")
+    if n_missing:
+        miss = (df_raw.isna().mean() * 100).sort_values(ascending=False)
+        miss = miss[miss > 0].reset_index()
+        miss.columns = ["Column", "Missing %"]
+        show(px.bar(miss, x="Column", y="Missing %", title="Missing values (filled in automatically during training)",
+                    color_discrete_sequence=[ACCENT]), 300)
 
-    if fi_model_name:
-        importances   = trained[fi_model_name].feature_importances_
-        fi_df         = pd.DataFrame({"Feature": feature_names, "Importance": importances})
-        fi_df         = fi_df.sort_values("Importance", ascending=False).head(20)
+feat_df = df_raw.drop(columns=[target] + drop_cols)
+num_cols = feat_df.select_dtypes(include=np.number).columns.tolist()
+cat_cols = [c for c in feat_df.columns if c not in num_cols]
 
-        fig, ax = plt.subplots(figsize=(9, max(4, len(fi_df) * 0.35)))
-        fig.patch.set_facecolor('#1a1d26')
-        ax.set_facecolor('#1a1d26')
-        cmap   = plt.cm.get_cmap('RdYlGn')
-        colors = [cmap(v / fi_df["Importance"].max()) for v in fi_df["Importance"]]
-        ax.barh(fi_df["Feature"], fi_df["Importance"], color=colors, height=0.6)
-        ax.set_xlabel("Importance", color='#8b8fa8')
-        ax.tick_params(colors='#8b8fa8', labelsize=8)
-        ax.invert_yaxis()
-        for spine in ax.spines.values():
-            spine.set_edgecolor('#2d3147')
-        plt.tight_layout()
-        st.pyplot(fig)
-        plt.close()
-    else:
-        st.info("Feature importance is only available for tree-based models (Decision Tree, Random Forest).")
-
-with ins2:
-    rpt_model = st.selectbox("Model", list(report_data.keys()), key="rpt_sel")
-    if rpt_model:
-        rpt = report_data[rpt_model]
-        rpt_rows = []
-        for cls, metrics in rpt.items():
-            if isinstance(metrics, dict):
-                rpt_rows.append({
-                    "Class":     cls,
-                    "Precision": round(metrics.get("precision", 0), 3),
-                    "Recall":    round(metrics.get("recall", 0), 3),
-                    "F1-Score":  round(metrics.get("f1-score", 0), 3),
-                    "Support":   int(metrics.get("support", 0)),
-                })
-        st.dataframe(pd.DataFrame(rpt_rows), use_container_width=True)
-
-# ─── 7. Prediction Panel ─────────────────────────────────────────────────────
-st.markdown('<p class="section-header">🎯 Prediction Panel</p>', unsafe_allow_html=True)
-
-st.write(f"Using **{best_model_name}** — enter values for each feature below:")
-
-input_vals = {}
-num_features = len(feature_names)
-cols_per_row = 4
-rows = (num_features + cols_per_row - 1) // cols_per_row
-
-for r in range(rows):
-    cols = st.columns(cols_per_row)
-    for c in range(cols_per_row):
-        idx = r * cols_per_row + c
-        if idx < num_features:
-            fname = feature_names[idx]
-            # Use median of that feature as default
-            if fname in X_enc.columns:
-                default_val = float(X_enc[fname].median())
+with t_eda:
+    e1, e2, e3, e4 = st.tabs(["Target", "Distributions", "Correlations", "Feature vs target"])
+    with e1:
+        if task == "classification":
+            vc = df_raw[target].astype(str).value_counts().reset_index()
+            vc.columns = [target, "Count"]
+            show(px.bar(vc, x=target, y="Count", title=f"Class balance: {target}", color=target), 340)
+            ratio = vc["Count"].min() / vc["Count"].max()
+            if ratio < 0.3:
+                st.warning(f"⚠️ The classes are imbalanced (smallest/largest = {ratio:.2f}), so rank models by F1 rather than accuracy.")
+        else:
+            show(px.histogram(df_raw, x=target, nbins=40, marginal="box", title=f"Distribution of {target}",
+                              color_discrete_sequence=[ACCENT]), 380)
+    with e2:
+        all_feats = num_cols + cat_cols
+        if all_feats:
+            col = st.selectbox("Column", all_feats, key="dist")
+            if col in num_cols:
+                show(px.histogram(df_raw, x=col, nbins=40, marginal="box", color_discrete_sequence=[ACCENT],
+                                  title=f"Distribution of {col}"))
             else:
-                default_val = 0.0
-            input_vals[fname] = cols[c].number_input(fname, value=default_val, key=f"inp_{idx}")
+                vc = df_raw[col].astype(str).value_counts().head(25).reset_index()
+                vc.columns = [col, "Count"]
+                show(px.bar(vc, x=col, y="Count", title=f"Top categories: {col}", color_discrete_sequence=[ACCENT]))
+    with e3:
+        corr_cols = num_cols + ([target] if pd.api.types.is_numeric_dtype(df_raw[target]) else [])
+        if len(corr_cols) < 2:
+            st.info("You need at least 2 numeric columns for a correlation matrix.")
+        else:
+            corr_cols = corr_cols[:20]
+            corr = df_raw[corr_cols].corr().round(2)
+            fig = px.imshow(corr, text_auto=len(corr_cols) <= 12, color_continuous_scale="RdBu_r", zmin=-1, zmax=1,
+                            aspect="auto", title="Pearson correlation")
+            show(fig, 520)
+    with e4:
+        all_feats = num_cols + cat_cols
+        if all_feats:
+            col = st.selectbox("Feature", all_feats, key="fvt")
+            plot_df = df_raw[[col, target]].dropna()
+            if task == "classification":
+                plot_df[target] = plot_df[target].astype(str)
+                if col in num_cols:
+                    fig = px.box(plot_df, x=target, y=col, color=target, points="outliers", title=f"{col} by {target}")
+                else:
+                    fig = px.histogram(plot_df, x=col, color=target, barmode="group", title=f"{col} by {target}")
+            else:
+                if col in num_cols:
+                    fig = px.scatter(plot_df, x=col, y=target, opacity=0.6, title=f"{target} vs {col}",
+                                     color_discrete_sequence=[ACCENT])
+                else:
+                    fig = px.box(plot_df, x=col, y=target, title=f"{target} by {col}")
+            show(fig)
 
-if st.button("🔮 Predict"):
-    input_arr = np.array([input_vals[f] for f in feature_names]).reshape(1, -1)
-    if apply_scale and scaler is not None:
-        input_arr = scaler.transform(input_arr)
-    pred       = best_model.predict(input_arr)[0]
-    proba_text = ""
-    if hasattr(best_model, "predict_proba"):
-        proba = best_model.predict_proba(input_arr)[0]
-        classes = best_model.classes_
-        proba_text = "  |  " + "  ".join([f"{c}: {p*100:.1f}%" for c, p in zip(classes, proba)])
-    st.success(f"**Prediction: {pred}**{proba_text}")
+# ── Training ─────────────────────────────────────────────────────────────────
+with t_train:
+    if not model_names:
+        st.warning("Select at least one model in the sidebar.")
+        st.stop()
+    if task == "classification" and df_raw[target].nunique() > 50:
+        st.warning("This target has more than 50 classes. Did you mean regression?")
 
-# ─── 8. Download ─────────────────────────────────────────────────────────────
-st.markdown('<p class="section-header">📥 Download</p>', unsafe_allow_html=True)
+    with st.spinner(f"Training {len(model_names)} models with {cv_folds}-fold cross-validation…"):
+        try:
+            out = run_training(df_raw, target, task, tuple(drop_cols), tuple(model_names), test_size, cv_folds, scale)
+        except Exception as e:
+            st.error(f"Training failed: {e}")
+            st.stop()
 
-dcol1, dcol2 = st.columns(2)
-with dcol1:
-    csv = df.to_csv(index=False)
-    st.download_button("⬇️ Download Cleaned Data", csv, "cleaned_data.csv", "text/csv")
+    for name, err in out["errors"].items():
+        st.warning(f"{name} failed: {err}")
+    res = out["results"]
+    if res.empty:
+        st.error("All models failed. Check the target column and settings.")
+        st.stop()
 
-with dcol2:
-    results_csv = results_df.to_csv(index=False)
-    st.download_button("⬇️ Download Model Results", results_csv, "model_results.csv", "text/csv")
+    best = out["best"]
+    rank_col = out["rank_col"]
+    best_row = res.iloc[0]
+    if task == "classification":
+        st.markdown(f'<div class="best">🏆 Best model: {best} · CV F1 {best_row[rank_col]:.3f} '
+                    f'· Test accuracy {best_row["Accuracy"]:.1%}</div>', unsafe_allow_html=True)
+    else:
+        st.markdown(f'<div class="best">🏆 Best model: {best} · CV R² {best_row[rank_col]:.3f} '
+                    f'· Test RMSE {best_row["RMSE"]:.3f}</div>', unsafe_allow_html=True)
+
+    kpis([
+        ("Train rows", f"{len(out['X_train']):,}"),
+        ("Test rows", f"{len(out['X_test']):,}"),
+        ("Features used", len(out["features"])),
+        ("Models trained", len(res)),
+    ])
+
+    fmt = {c: "{:.3f}" for c in res.columns if c not in ("Model",)}
+    fmt["Train time (s)"] = "{:.2f}"
+    st.dataframe(res.style.format(fmt, na_rep="—").highlight_max(
+        subset=[c for c in res.columns if c not in ("Model", "MAE", "RMSE", "CV std", "Train time (s)")],
+        color="#16352a"), width="stretch", hide_index=True)
+
+    metric_opts = [c for c in res.columns if c not in ("Model", "Train time (s)")]
+    metric = st.selectbox("Compare models by", metric_opts, index=metric_opts.index(rank_col))
+    chart = res.sort_values(metric, ascending=metric in ("MAE", "RMSE", "CV std"))
+    fig = px.bar(chart, x=metric, y="Model", orientation="h", text=chart[metric].round(3),
+                 color=chart["Model"].eq(best).map({True: "Best", False: "Other"}),
+                 color_discrete_map={"Best": GOOD, "Other": ACCENT})
+    fig.update_layout(showlegend=False, yaxis_title=None)
+    if "CV" in metric and "std" not in metric:
+        fig.update_traces(error_x=dict(array=chart["CV std"], color="#a4a9c4"))
+    show(fig, 120 + 45 * len(chart))
+    st.caption("Models are ranked by mean cross-validation score on the training set, which is more reliable than "
+               "a single test split. Test metrics come from a held-out set the models never saw.")
+
+    d1, d2 = st.columns(2)
+    d1.download_button("⬇️ Download results (CSV)", res.to_csv(index=False), "model_results.csv", "text/csv")
+    d2.download_button(f"⬇️ Download best model ({best}, .joblib)", core.model_bytes(out["models"][best]),
+                       "best_model.joblib", "application/octet-stream")
+
+# ── Insights ─────────────────────────────────────────────────────────────────
+with t_insight:
+    sel = st.selectbox("Model", list(res["Model"]), key="ins_model")
+    pipe = out["models"][sel]
+    X_test, y_test = out["X_test"], out["y_test"]
+
+    c1, c2 = st.columns(2)
+    with c1:
+        with st.spinner("Computing permutation importance…"):
+            fi = cached_importance(pipe, (source, target, task, tuple(drop_cols), sel, test_size, scale), X_test, y_test, task)
+        top = fi.head(15).iloc[::-1]
+        fig = px.bar(top, x="Importance", y="Feature", orientation="h", error_x="Std",
+                     title="Permutation feature importance", color_discrete_sequence=[ACCENT])
+        fig.update_layout(yaxis_title=None)
+        show(fig, 140 + 28 * len(top))
+        st.caption("This shows how much the score drops when a feature's values are shuffled. A bigger drop means the feature matters more.")
+
+    with c2:
+        if task == "classification":
+            cm, labels = core.confusion(pipe, X_test, y_test)
+            fig = px.imshow(cm, x=labels, y=labels, text_auto=True, color_continuous_scale="Blues",
+                            labels=dict(x="Predicted", y="Actual", color="Count"), title="Confusion matrix")
+            show(fig, 420)
+        else:
+            pred = pipe.predict(X_test)
+            pv = pd.DataFrame({"Actual": y_test.values, "Predicted": pred})
+            fig = px.scatter(pv, x="Actual", y="Predicted", opacity=0.6, title="Predicted vs actual",
+                             color_discrete_sequence=[ACCENT])
+            lo, hi = float(pv.min().min()), float(pv.max().max())
+            fig.add_trace(go.Scatter(x=[lo, hi], y=[lo, hi], mode="lines", line=dict(dash="dash", color=GOOD),
+                                     name="Perfect"))
+            show(fig, 420)
+
+    if task == "regression":
+        pred = pipe.predict(X_test)
+        resid = pd.DataFrame({"Predicted": pred, "Residual": y_test.values - pred})
+        fig = px.scatter(resid, x="Predicted", y="Residual", opacity=0.6, title="Residuals (should look like random noise around 0)",
+                         color_discrete_sequence=[ACCENT])
+        fig.add_hline(y=0, line_dash="dash", line_color=GOOD)
+        show(fig, 340)
+
+# ── Predict ──────────────────────────────────────────────────────────────────
+with t_pred:
+    st.markdown(f"Predicting with **{best}** (the best model). Values start at the median or most common value from the training data.")
+    pipe = out["models"][best]
+    Xtr = out["X_train"]
+    with st.form("predict"):
+        inputs = {}
+        grid = st.columns(3)
+        for i, f in enumerate(out["features"]):
+            with grid[i % 3]:
+                s = Xtr[f]
+                if pd.api.types.is_numeric_dtype(s):
+                    med = float(s.median()) if s.notna().any() else 0.0
+                    inputs[f] = st.number_input(f, value=med, format="%.4g")
+                else:
+                    opts = s.dropna().astype(str).value_counts().index.tolist()[:200]
+                    inputs[f] = st.selectbox(f, opts if opts else [""])
+        submitted = st.form_submit_button("🔮 Predict", type="primary")
+    if submitted:
+        row = pd.DataFrame([inputs])
+        pred = pipe.predict(row)[0]
+        if task == "classification":
+            st.success(f"### Prediction: **{pred}**")
+            if hasattr(pipe, "predict_proba"):
+                proba = pd.DataFrame({"Class": pipe.classes_, "Probability": pipe.predict_proba(row)[0]})
+                fig = px.bar(proba.sort_values("Probability"), x="Probability", y="Class", orientation="h",
+                             text=proba.sort_values("Probability")["Probability"].map("{:.1%}".format),
+                             color_discrete_sequence=[ACCENT])
+                fig.update_xaxes(range=[0, 1], tickformat=".0%")
+                show(fig, 120 + 40 * len(proba))
+        else:
+            st.success(f"### Predicted {target}: **{pred:,.3f}**")
