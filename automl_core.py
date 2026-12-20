@@ -40,6 +40,48 @@ RANDOM_STATE = 42
 OVERFIT_GAP = 0.10  # warn when the training score beats the CV score by more than this
 
 
+def read_csv(raw: bytes) -> pd.DataFrame:
+    """Read a CSV, coping with Excel encodings and semicolon/tab/pipe separators."""
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("cp1252", errors="replace")
+    df = pd.read_csv(io.StringIO(text))
+    if df.shape[1] == 1:
+        for sep in (";", "\t", "|"):
+            if sep in str(df.columns[0]):
+                df = pd.read_csv(io.StringIO(text), sep=sep)
+                break
+    return df.replace([np.inf, -np.inf], np.nan)  # infinite values are treated as missing
+
+
+def _mostly_unique_text(y: pd.Series) -> bool:
+    return not pd.api.types.is_numeric_dtype(y) and y.nunique() > 0.5 * max(y.count(), 1)
+
+
+def default_target(df: pd.DataFrame) -> str:
+    """Pick the last column that could sensibly be predicted (not constant, an ID or a date)."""
+    for c in reversed(df.columns):
+        if df[c].nunique() >= 2 and not _mostly_unique_text(df[c]):
+            return c
+    return df.columns[-1]
+
+
+def check_target(y: pd.Series, task: str) -> str | None:
+    """Return a plain-English problem with the target column, or None if it is usable."""
+    if y.count() < 10:
+        return f"'{y.name}' has only {y.count()} filled-in rows. At least 10 are needed to train a model."
+    if y.nunique() < 2:
+        return f"Every row of '{y.name}' has the same value, so there is nothing to predict."
+    if task == "regression" and (not pd.api.types.is_numeric_dtype(y) or pd.api.types.is_bool_dtype(y)):
+        return f"Regression needs a numeric target, but '{y.name}' contains text."
+    if task == "classification" and _mostly_unique_text(y):
+        return f"Almost every value in '{y.name}' is different, so it looks like an ID, date or free text."
+    if task == "classification" and y.value_counts().iloc[1] < 2:
+        return f"'{y.name}' needs at least two classes with 2 or more rows each."
+    return None
+
+
 def detect_task(y: pd.Series) -> str:
     """Return 'classification' or 'regression' based on the target column."""
     if not pd.api.types.is_numeric_dtype(y) or pd.api.types.is_bool_dtype(y):

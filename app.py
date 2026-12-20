@@ -134,8 +134,7 @@ def load_sample(name):
 
 @st.cache_data(show_spinner=False)
 def load_csv(raw: bytes):
-    import io
-    return pd.read_csv(io.BytesIO(raw))
+    return core.read_csv(raw)
 
 
 @st.cache_resource(show_spinner=False)
@@ -205,15 +204,12 @@ if df_raw.empty or df_raw.shape[1] < 2:
 with st.sidebar:
     st.markdown("## ⚙️ Setup")
     cols = df_raw.columns.tolist()
-    t_idx = cols.index(default_target) if default_target in cols else len(cols) - 1
+    t_idx = cols.index(default_target if default_target in cols else core.default_target(df_raw))
     target = st.selectbox("🎯 Target column", cols, index=t_idx)
     detected = core.detect_task(df_raw[target].dropna())
     task = st.radio("Problem type", ["classification", "regression"],
                     index=0 if detected == "classification" else 1, horizontal=True,
                     help=f"Auto-detected: {detected}")
-    if task == "regression" and not pd.api.types.is_numeric_dtype(df_raw[target]):
-        st.error("Regression needs a numeric target.")
-        st.stop()
 
     features_all = [c for c in cols if c != target]
     suggested = core.suggest_drop_columns(df_raw[features_all])
@@ -232,6 +228,11 @@ with st.sidebar:
     st.caption(f"Data: **{source}**")
 
 # ── Tabs ─────────────────────────────────────────────────────────────────────
+problem = core.check_target(df_raw[target], task)
+if problem:
+    st.error(f"{problem} Choose another target column or problem type in the sidebar (» at the top left on phones).")
+    st.stop()
+
 st.caption(f"Predicting `{target}` ({task}). To change the target or settings, open the sidebar (» at the top left on phones).")
 t_data, t_eda, t_train, t_insight, t_pred = st.tabs(
     ["📂 Data", "📊 Explore", "🤖 Train & Compare", "🔍 Insights", "🎯 Predict"]

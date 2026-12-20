@@ -97,3 +97,26 @@ def test_summary_mentions_best_model_and_baseline():
     out = _trained()
     text = core.summarize(out, "label", "classification", ["age"])
     assert out["best"] in text and "baseline" in text and "age" in text
+
+
+def test_read_csv_handles_common_formats():
+    df = pd.DataFrame({"city": ["São Paulo", "Zürich"], "x": [1.5, 2.5]})
+    for raw in (df.to_csv(index=False).encode("utf-8"), df.to_csv(index=False).encode("cp1252"),
+                df.to_csv(index=False, sep=";").encode("utf-8-sig"), df.to_csv(index=False, sep="\t").encode()):
+        out = core.read_csv(raw)
+        assert out.columns.tolist() == ["city", "x"] and out["city"].tolist() == df["city"].tolist()
+    assert core.read_csv(b"a,b\n1,inf\n2,3\n")["b"].isna().sum() == 1
+
+
+def test_default_target_skips_dates_and_empty_columns():
+    df = _mixed_df().assign(date=pd.date_range("2024", periods=200).astype(str), empty=np.nan)
+    assert core.default_target(df) == "label"
+
+
+def test_check_target():
+    labels = pd.Series(["yes", "no"] * 20, name="t")
+    assert core.check_target(labels, "classification") is None
+    assert "same value" in core.check_target(pd.Series(["a"] * 20, name="t"), "classification")
+    assert "numeric" in core.check_target(labels, "regression")
+    assert "ID" in core.check_target(pd.Series([f"u{i}" for i in range(20)], name="t"), "classification")
+    assert "only 5" in core.check_target(labels.head(5), "classification")
