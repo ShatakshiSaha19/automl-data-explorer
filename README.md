@@ -14,6 +14,9 @@ A no-code AutoML web app. You upload any CSV and it profiles and visualizes the 
 | **Preprocessing** | A `ColumnTransformer` that fills numbers with the median and categories with the most frequent value, scales numbers, one-hot encodes categories and ignores unseen ones. ID-like and constant columns are excluded automatically. |
 | **Models** | Classification: Logistic Regression, KNN, Decision Tree, Random Forest, Gradient Boosting. Regression: Ridge, KNN, Decision Tree, Random Forest, Gradient Boosting. |
 | **Evaluation** | Stratified k-fold CV on the training set (F1-weighted or R²), plus held-out test metrics: Accuracy, F1, ROC-AUC, or R², MAE, RMSE. |
+| **Baseline & overfitting** | Compares the best model with a dummy baseline (most common class or average) and flags models whose training score is far above their CV score. |
+| **Summary** | Describes the results in plain English using a fixed template. |
+| **Batch prediction** | Upload a CSV of new rows and download it with a prediction column added. |
 | **Explainability** | Model-agnostic permutation importance, a confusion matrix, and predicted-vs-actual and residual plots. |
 | **Predict & export** | A form with sensible defaults that returns class probabilities. Download the best fitted pipeline (`.joblib`) and the results CSV. |
 | **UX** | Responsive layout for desktop and mobile, dark theme, cached training. |
