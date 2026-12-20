@@ -11,6 +11,7 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
+from sklearn.dummy import DummyClassifier, DummyRegressor
 from sklearn.ensemble import (
     GradientBoostingClassifier,
     GradientBoostingRegressor,
@@ -36,6 +37,7 @@ from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 from sklearn.inspection import permutation_importance
 
 RANDOM_STATE = 42
+OVERFIT_GAP = 0.10  # warn when the training score beats the CV score by more than this
 
 
 def detect_task(y: pd.Series) -> str:
@@ -58,6 +60,15 @@ def suggest_drop_columns(X: pd.DataFrame) -> list[str]:
         elif X[c].nunique() <= 1:
             drops.append(c)
     return drops
+
+
+def text_columns_to_str(X: pd.DataFrame) -> pd.DataFrame:
+    """Store every non-numeric column as plain text, so training and prediction see the same values."""
+    X = X.copy()
+    for c in X.columns:
+        if not pd.api.types.is_numeric_dtype(X[c]) or pd.api.types.is_bool_dtype(X[c]):
+            X[c] = pd.Series([str(v) if pd.notna(v) else np.nan for v in X[c]], index=X.index, dtype=object)
+    return X
 
 
 def build_preprocessor(X: pd.DataFrame, scale: bool = True) -> ColumnTransformer:
@@ -110,7 +121,7 @@ def train_and_evaluate(
     *inside* the pipeline so no information leaks from the test set.
     """
     data = df.dropna(subset=[target]).copy()
-    X = data.drop(columns=[target] + list(drop_cols))
+    X = text_columns_to_str(data.drop(columns=[target] + list(drop_cols)))
     y = data[target]
     if task == "classification":
         y = y.astype(str)
@@ -153,6 +164,11 @@ def train_and_evaluate(
                 row["RMSE"] = float(np.sqrt(mean_squared_error(y_test, pred)))
                 row["CV R² (mean)"] = cv_scores.mean()
             row["CV std"] = cv_scores.std()
+            train_pred = pipe.predict(X_train)
+            row["Train score"] = (
+                f1_score(y_train, train_pred, average="weighted", zero_division=0)
+                if task == "classification" else r2_score(y_train, train_pred)
+            )
             row["Train time (s)"] = elapsed
             rows.append(row)
             fitted[name] = pipe
@@ -173,7 +189,64 @@ def train_and_evaluate(
         "y_test": y_test,
         "features": X.columns.tolist(),
         "best": results.iloc[0]["Model"] if not results.empty else None,
+        "baseline": baseline_scores(X_train, y_train, X_test, y_test, task),
     }
+
+
+def baseline_scores(X_train, y_train, X_test, y_test, task: str) -> dict:
+    """Score a 'dummy' that ignores the features: most common class, or the average value."""
+    if task == "classification":
+        pred = DummyClassifier(strategy="most_frequent").fit(X_train, y_train).predict(X_test)
+        return {"Accuracy": accuracy_score(y_test, pred),
+                "F1 (weighted)": f1_score(y_test, pred, average="weighted", zero_division=0)}
+    pred = DummyRegressor(strategy="mean").fit(X_train, y_train).predict(X_test)
+    return {"R²": r2_score(y_test, pred), "MAE": mean_absolute_error(y_test, pred),
+            "RMSE": float(np.sqrt(mean_squared_error(y_test, pred)))}
+
+
+def is_overfitting(row, rank_col: str) -> bool:
+    return bool(row["Train score"] - row[rank_col] > OVERFIT_GAP)
+
+
+def summarize(out: dict, target: str, task: str, top_features: list[str]) -> str:
+    """Describe the results in plain English using a fixed template (no AI involved)."""
+    row, base = out["results"].iloc[0], out["baseline"]
+    if task == "classification":
+        better = row["F1 (weighted)"] > base["F1 (weighted)"]
+        text = (f"{out['best']} is the best model for predicting {target}. On unseen data it is right "
+                f"{row['Accuracy']:.0%} of the time, with an F1 of {row['F1 (weighted)']:.2f}. Always guessing the most "
+                f"common class gives {base['Accuracy']:.0%} accuracy and an F1 of {base['F1 (weighted)']:.2f}.")
+    else:
+        better = row["RMSE"] < base["RMSE"]
+        text = (f"{out['best']} is the best model for predicting {target}. On unseen data its predictions are off by "
+                f"{row['MAE']:,.2f} on average. Always guessing the average value is off by {base['MAE']:,.2f}.")
+    text += " The model beats the baseline." if better else " The model does not beat the baseline, so don't rely on it."
+    if top_features:
+        text += f" It relies most on: {', '.join(top_features)}."
+    if is_overfitting(row, out["rank_col"]):
+        text += " It scores much higher on its training data than in cross-validation, so it may be overfitting."
+    return text
+
+
+def predict_batch(pipe, new_df: pd.DataFrame, X_train: pd.DataFrame, target: str, task: str) -> pd.DataFrame:
+    """Predict every row of a new file. Extra columns are kept in the output but not used."""
+    features = X_train.columns.tolist()
+    missing = [c for c in features if c not in new_df.columns]
+    if missing:
+        raise ValueError(f"These columns are missing from the file: {', '.join(missing)}")
+    if new_df.empty:
+        raise ValueError("The file has no rows.")
+    X = new_df[features].copy()
+    for c in features:
+        if pd.api.types.is_numeric_dtype(X_train[c]):
+            X[c] = pd.to_numeric(X[c], errors="coerce")  # bad numbers become missing, then get imputed
+        else:
+            X[c] = pd.Series([str(v) if pd.notna(v) else np.nan for v in X[c]], index=X.index, dtype=object)
+    result = new_df.copy()
+    result[f"Predicted {target}"] = pipe.predict(X)
+    if task == "classification" and hasattr(pipe, "predict_proba"):
+        result["Confidence"] = pipe.predict_proba(X).max(axis=1).round(3)
+    return result
 
 
 def _roc_auc(pipe, X_test, y_test):
