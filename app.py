@@ -1,3 +1,5 @@
+import html
+
 import numpy as np
 import pandas as pd
 import plotly.express as px
@@ -18,7 +20,7 @@ st.markdown(
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 html, body, [class*="css"] { font-family: 'Inter', sans-serif; }
-.block-container { padding-top: 2rem; padding-bottom: 3rem; max-width: 1200px; }
+.block-container { padding-top: 4.5rem; padding-bottom: 3rem; max-width: 1200px; }
 
 .hero { padding: 1.6rem 1.8rem; border-radius: 16px;
         background: radial-gradient(circle at top left, #2a2f5a 0%, #151827 60%);
@@ -41,6 +43,9 @@ html, body, [class*="css"] { font-family: 'Inter', sans-serif; }
 .best { background: linear-gradient(135deg, #16352a, #122a21); border: 1px solid #2ecc71;
         border-radius: 12px; padding: .9rem 1.2rem; color: #2ecc71; font-weight: 600; margin: .6rem 0 1rem; }
 
+.summary { background: #171a26; border: 1px solid #2d3147; border-left: 4px solid #7c83ff; border-radius: 10px;
+           padding: .9rem 1.1rem; color: #e8eaf0; line-height: 1.6; margin-bottom: .6rem; }
+
 .stTabs [data-baseweb="tab-list"] { gap: .3rem; overflow-x: auto; flex-wrap: nowrap; }
 .stTabs [data-baseweb="tab"] { white-space: nowrap; }
 div[data-testid="stDataFrame"] { border-radius: 10px; }
@@ -49,7 +54,7 @@ div[data-testid="stDataFrame"] { border-radius: 10px; }
 .stButton > button, .stDownloadButton > button, .stFormSubmitButton > button { border-radius: 10px; font-weight: 600; width: 100%; }
 
 @media (max-width: 640px) {
-  .block-container { padding: 1rem .8rem 2rem; }
+  .block-container { padding: 4.2rem .8rem 2rem; }
   .hero { padding: 1.1rem 1.1rem; }
   .hero h1 { font-size: 1.45rem; }
   .hero p { font-size: .9rem; }
@@ -227,6 +232,7 @@ with st.sidebar:
     st.caption(f"Data: **{source}**")
 
 # ── Tabs ─────────────────────────────────────────────────────────────────────
+st.caption(f"Predicting `{target}` ({task}). To change the target or settings, open the sidebar (» at the top left on phones).")
 t_data, t_eda, t_train, t_insight, t_pred = st.tabs(
     ["📂 Data", "📊 Explore", "🤖 Train & Compare", "🔍 Insights", "🎯 Predict"]
 )
@@ -346,6 +352,26 @@ with t_train:
         st.markdown(f'<div class="best">🏆 Best model: {best} · CV R² {best_row[rank_col]:.3f} '
                     f'· Test RMSE {best_row["RMSE"]:.3f}</div>', unsafe_allow_html=True)
 
+    with st.spinner("Writing the summary…"):
+        best_fi = cached_importance(out["models"][best], (source, target, task, tuple(drop_cols), best, test_size, scale),
+                                    out["X_test"], out["y_test"], task)
+    top_features = best_fi.loc[best_fi["Importance"] > 0, "Feature"].head(3).tolist()
+    st.markdown("#### 📝 Summary")
+    summary = html.escape(core.summarize(out, target, task, top_features))
+    st.html(f'<div class="summary">{summary}</div>')
+
+    base = out["baseline"]
+    if task == "classification":
+        versus = [("Baseline accuracy", f"{base['Accuracy']:.1%}"), ("Best model accuracy", f"{best_row['Accuracy']:.1%}"),
+                  ("Baseline F1", f"{base['F1 (weighted)']:.3f}"), ("Best model F1", f"{best_row['F1 (weighted)']:.3f}")]
+    else:
+        versus = [("Baseline RMSE", f"{base['RMSE']:,.2f}"), ("Best model RMSE", f"{best_row['RMSE']:,.2f}"),
+                  ("Baseline R²", f"{base['R²']:.3f}"), ("Best model R²", f"{best_row['R²']:.3f}")]
+    kpis(versus)
+    st.caption("The baseline ignores every feature and always guesses "
+               + ("the most common class." if task == "classification" else "the average value.")
+               + " A useful model has to beat it.")
+
     kpis([
         ("Train rows", f"{len(out['X_train']):,}"),
         ("Test rows", f"{len(out['X_test']):,}"),
@@ -356,7 +382,7 @@ with t_train:
     fmt = {c: "{:.3f}" for c in res.columns if c not in ("Model",)}
     fmt["Train time (s)"] = "{:.2f}"
     st.dataframe(res.style.format(fmt, na_rep="—").highlight_max(
-        subset=[c for c in res.columns if c not in ("Model", "MAE", "RMSE", "CV std", "Train time (s)")],
+        subset=[c for c in res.columns if c not in ("Model", "MAE", "RMSE", "CV std", "Train score", "Train time (s)")],
         color="#16352a"), width="stretch", hide_index=True)
 
     metric_opts = [c for c in res.columns if c not in ("Model", "Train time (s)")]
@@ -366,11 +392,22 @@ with t_train:
                  color=chart["Model"].eq(best).map({True: "Best", False: "Other"}),
                  color_discrete_map={"Best": GOOD, "Other": ACCENT})
     fig.update_layout(showlegend=False, yaxis_title=None)
+    fig.update_traces(textposition="inside", insidetextanchor="start")
     if "CV" in metric and "std" not in metric:
         fig.update_traces(error_x=dict(array=chart["CV std"], color="#a4a9c4"))
+    if metric in base:
+        fig.add_vline(x=base[metric], line_dash="dash", line_color="#f39c12", annotation_text="baseline")
     show(fig, 120 + 45 * len(chart))
     st.caption("Models are ranked by mean cross-validation score on the training set, which is more reliable than "
                "a single test split. Test metrics come from a held-out set the models never saw.")
+
+    st.markdown("#### 🧠 Overfitting check")
+    gap = res[["Model", "Train score", rank_col]].copy()
+    gap["Gap"] = gap["Train score"] - gap[rank_col]
+    gap["Status"] = ["⚠️ Possible overfitting" if core.is_overfitting(r, rank_col) else "✅ Looks fine" for _, r in res.iterrows()]
+    st.dataframe(gap.style.format({c: "{:.3f}" for c in ("Train score", rank_col, "Gap")}), width="stretch", hide_index=True)
+    st.caption(f"A model is flagged when its training score is more than {core.OVERFIT_GAP:.2f} above its cross-validation score. "
+               "Random forests often score near 1.0 on their own training data, so judge them mainly by the CV score.")
 
     d1, d2 = st.columns(2)
     d1.download_button("⬇️ Download results (CSV)", res.to_csv(index=False), "model_results.csv", "text/csv")
@@ -468,3 +505,19 @@ with t_pred:
                 show(fig, 140 + 40 * len(proba))
         else:
             st.success(f"### Predicted {target}: **{pred:,.3f}**")
+
+    st.markdown("---")
+    st.markdown("#### 📄 Predict a whole CSV")
+    st.markdown("Upload new rows with the same feature columns. The target column isn't needed.")
+    st.download_button("⬇️ Download an example file", out["X_test"].head(10).to_csv(index=False),
+                       "example_to_predict.csv", "text/csv")
+    batch_file = st.file_uploader("CSV to predict", type=["csv"], key="batch")
+    if batch_file is not None:
+        try:
+            batch = core.predict_batch(pipe, load_csv(batch_file.getvalue()), Xtr, target, task)
+        except Exception as e:
+            st.error(f"Could not predict this file: {e}")
+        else:
+            st.success(f"Predicted {len(batch):,} rows with {best}.")
+            st.dataframe(batch.head(50), width="stretch")
+            st.download_button("⬇️ Download predictions (CSV)", batch.to_csv(index=False), "predictions.csv", "text/csv")
